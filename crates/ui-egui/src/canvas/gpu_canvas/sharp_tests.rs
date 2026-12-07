@@ -33,6 +33,7 @@ fn view(doc: u64, doc_size: [u32; 2], zoom: f32) -> ViewParams {
         zoom,
         center,
         rotation: 0.0,
+        flip: false,
         shadow: false,
         pixel_grid: false,
         view_key: doc,
@@ -140,5 +141,63 @@ fn sharp_edges_match_at_every_page_reduction() {
                 }
             }
         }
+    }
+}
+
+/// #45: View › Flip Horizontal stays on the GPU canvas, drawn as the exact mirror of the unflipped
+/// view, rotated or not (before, a flipped view fell back to the CPU canvas and lagged).
+#[test]
+fn a_flipped_view_is_the_mirror_of_the_unflipped_one() {
+    let _gpu = photocraft_testkit::gpu_lock();
+    let rs = std::panic::catch_unwind(|| egui_kittest::wgpu::create_render_state(wgpu_setup(), Default::default()));
+    let Ok(rs) = rs else {
+        eprintln!("skipping flip readback: no GPU adapter");
+        return;
+    };
+    let gpu = GpuCanvas::new(&rs);
+    let side = TEXELS as u32;
+    // Black in the first column only, so the image isn't its own mirror.
+    let tex = edge_texture(1, true);
+    let core = Rect::new(0, 0, side as i32, side as i32);
+    assert!(gpu.upload_page(PageUpload { key: 1, page: 1, size: [side, side], depth: SampleType::U8, factor: 1, core, buf: &tex }));
+    let per_texel = 16.0;
+    let mut rows = Vec::new();
+    for rotation in [0.0_f32, 30.0_f32.to_radians()] {
+        let plain = ViewParams { rotation, view_key: 10 + rows.len() as u64 * 2, ..view(1, [side, side], per_texel) };
+        let flipped = ViewParams { flip: true, view_key: plain.view_key + 1, ..plain };
+        rows.push((plain, flipped));
+    }
+    assert!(gpu_view_ok(true, 0.5, 1.0), "a flipped view is drawn on the GPU");
+    let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(rs);
+    let cell = CELL as f32;
+    let draws = rows.clone();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(2.0 * cell, cell * rows.len() as f32))
+        .with_pixels_per_point(1.0)
+        .renderer(renderer)
+        .build_ui(move |ui| {
+            let o = ui.ctx().content_rect().min;
+            for (i, (plain, flipped)) in draws.iter().enumerate() {
+                let at = |col: f32| egui::Rect::from_min_size(o + egui::vec2(col * cell, i as f32 * cell), egui::vec2(cell, cell));
+                GpuCanvas::paint(ui.painter(), at(0.0), *plain);
+                GpuCanvas::paint(ui.painter(), at(1.0), *flipped);
+            }
+        });
+    h.run_steps(2);
+    let img = h.render().expect("render");
+    assert!(gpu.health.is_ok(), "{:?}", gpu.fault());
+    for i in 0..rows.len() {
+        let mut dark = 0;
+        for y in 0..CELL {
+            for x in 0..CELL {
+                let plain = img.get_pixel(x as u32, (i * CELL + y) as u32).0;
+                let flipped = img.get_pixel((2 * CELL - 1 - x) as u32, (i * CELL + y) as u32).0;
+                for ch in 0..3 {
+                    assert!(plain[ch].abs_diff(flipped[ch]) <= 2, "row {i}, ({x}, {y}): plain {plain:?}, mirrored {flipped:?}");
+                }
+                dark += usize::from(plain[0] < 16);
+            }
+        }
+        assert!(dark > 100, "row {i}: the black column is drawn ({dark} px)");
     }
 }

@@ -230,6 +230,12 @@ pub fn compass_rect(canvas: Rect) -> Rect {
     Rect::from_min_size(pos2(canvas.right() - M - S, canvas.top() + M), vec2(S, S))
 }
 
+/// Where the compass was drawn last frame, if it is showing: a touch there is a tap on it, not
+/// a stroke or a pan (#46).
+pub fn shown_compass(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<Rect>(compass_id()))
+}
+
 /// True when the compass is showing (angle is not ~0).
 pub fn compass_visible(rotation: f32) -> bool {
     rotation.is_finite() && rotation.abs() > 0.05

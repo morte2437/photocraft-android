@@ -362,9 +362,9 @@ fn rotated_view_keeps_engine_selection_in_document_space() {
 
 #[test]
 fn gpu_path_stays_on_with_rotation() {
-    // Flip is the only CPU-blit fallback; rotation is a shader uniform.
+    // Rotation and flip are shader uniforms (#45); pixel aspect correction is the CPU fallback.
     assert!(crate::gpu_canvas::gpu_view_ok(false, 45.0, 1.0));
-    assert!(!crate::gpu_canvas::gpu_view_ok(true, 45.0, 1.0));
+    assert!(crate::gpu_canvas::gpu_view_ok(true, 45.0, 1.0));
     assert!(crate::gpu_canvas::gpu_view_ok(false, 0.0, 1.0));
 }
 
@@ -472,4 +472,37 @@ fn rotation_shortcuts_repeat_rebind_persist_and_respect_dialogs() {
     step_keys(&mut app, &ctx, "Alt+K", 1);
     assert_eq!(app.ui.views[0].rotation, 45.0, "a dialog owns its keys");
     assert_eq!(app.session.active().unwrap().history.past_len(), 0);
+}
+
+/// #46: tapping the compass with the Brush resets the rotation and paints nothing under it, with
+/// the image zoomed in so the compass sits over the document.
+#[test]
+fn a_brush_tap_on_the_compass_resets_the_view_and_paints_nothing() {
+    let mut h = harness();
+    h.state_mut().ui.tool = crate::state::Tool::Brush;
+    h.state_mut().ui.views[0].zoom = 6.0;
+    h.state_mut().ui.views[0].rotation = 30.0;
+    h.run_steps(2);
+    let r = compass_rect(h.state().last_canvas_rect);
+    let st = h.state();
+    let (rect, v, flip) = (st.last_canvas_rect, &st.ui.views[0], st.ui.view.flip_horizontal);
+    let d = ViewXform { rect, zoom: v.zoom, center: v.center, flip, rotation: v.rotation, aspect: 1.0 }.to_doc(r.center());
+    let st = &st.session.documents()[0];
+    assert!(d[0] > 0.0 && d[1] > 0.0 && d[0] < f64::from(st.doc.size.width) && d[1] < f64::from(st.doc.size.height), "the compass is over the image: {d:?}");
+    let before = st.history.past_len();
+    h.event(Event::PointerMoved(r.center()));
+    h.step();
+    press(&mut h, r.center(), true, false);
+    h.run_steps(2);
+    press(&mut h, r.center(), false, false);
+    h.run_steps(3);
+    assert!(h.state().ui.views[0].rotation.abs() < 0.05, "the tap reset the view: {}", h.state().ui.views[0].rotation);
+    assert_eq!(h.state().session.documents()[0].history.past_len(), before, "no brush dot under the compass: {:?}", h.state().session.documents()[0].history.undo_label());
+    // The next press on the image paints as usual.
+    let p = r.center() - vec2(200.0, -150.0);
+    press(&mut h, p, true, false);
+    h.run_steps(2);
+    press(&mut h, p, false, false);
+    h.run_steps(3);
+    assert_eq!(h.state().session.documents()[0].history.past_len(), before + 1, "a press elsewhere still paints");
 }

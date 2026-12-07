@@ -405,6 +405,7 @@ fn tiled_canvas_keeps_tiles_in_place() {
                 zoom: 1.0,
                 center: [W as f32 / 2.0, H as f32 / 2.0],
                 rotation: 0.0,
+                flip: false,
                 shadow: false,
                 pixel_grid: false,
                 view_key: 1,

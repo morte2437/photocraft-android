@@ -400,8 +400,8 @@ fn paint_canvas(
     // Live adjustment previews on big documents use a downsampled proxy (see proxy.rs), unless
     // Preferences › Performance › Low Resolution Previews is off.
     let mut on_gpu = false;
-    // A flipped or pixel-aspect-corrected view draws through the CPU path (the GPU canvas shader
-    // has no mirroring or non-square pixels). Rotation stays on the GPU: it is a view uniform.
+    // A pixel-aspect-corrected view draws through the CPU path (the GPU canvas shader has no
+    // non-square pixels). Rotation and flip stay on the GPU: they are view uniforms (#45).
     let gpu_ok = crate::gpu_canvas::gpu_view_ok(flip, view.rotation, aspect);
     if app.gpu.is_some() {
         if gpu_ok {
@@ -429,6 +429,7 @@ fn paint_canvas(
                 xf.center[1] / k as f32 + (preview_size[1] as f32 - original_size[1] as f32) / 2.0,
             ],
             rotation: if view.rotation.is_finite() { view.rotation.to_radians() } else { 0.0 },
+            flip,
             shadow: {
                 let t = crate::theme::Tokens::get(ctx);
                 !t.bevel && !t.pro && drop_shadow
@@ -452,6 +453,7 @@ fn paint_canvas(
             zoom: point_zoom,
             center: xf.center,
             rotation: if view.rotation.is_finite() { view.rotation.to_radians() } else { 0.0 },
+            flip,
             shadow: {
                 let t = crate::theme::Tokens::get(ctx);
                 !t.bevel && !t.pro && drop_shadow
@@ -474,6 +476,7 @@ fn paint_canvas(
             zoom: point_zoom,
             center: xf.center,
             rotation: if view.rotation.is_finite() { view.rotation.to_radians() } else { 0.0 },
+            flip,
             shadow: {
                 let t = crate::theme::Tokens::get(ctx);
                 !t.bevel && !t.pro && drop_shadow
@@ -1000,6 +1003,8 @@ struct CanvasToolInput<'a> {
     ppp: f32,
     under_dialog: bool,
     menu_dismiss_press: bool,
+    /// The press began on the rotation compass (#46): no tool press, stroke or click.
+    compass_press: bool,
     zoom_out: &'a dyn Fn(bool) -> bool,
     /// The Animated Zoom direction for ⌥ held or not: `zoom_out` without the Zoom Out mode.
     hold_zoom_out: &'a dyn Fn(bool) -> bool,
@@ -1563,6 +1568,7 @@ fn handle_canvas_tool_clicks(
         tool_event(app, ToolEvent::Move { x: d[0], y: d[1], pressure: 1.0 }, mods);
     }
     if buttons.clicked
+        && !input.compass_press
         && let Some(p) = response.interact_pointer_pos()
     {
         // If an outside press dismissed the canvas tool menu, consume this release click
@@ -2330,6 +2336,23 @@ fn layer_picker_eyedropper(app: &mut PhotocraftApp, ui: &egui::Ui, ctx: &egui::C
 
 /// Per-frame reconciliation of the camera with its document: resize re-centre, pending fit/fill,
 /// and the overscroll clamp. Returns the pixel aspect the view is drawn with.
+/// Whether the current press began on the rotation compass. Such a press is the compass's: it
+/// resets the view on release and the tool under it gets nothing, no dot from the brush (#46).
+/// Remembered until every button is up, as egui forgets the press origin in the release frame,
+/// where the brush would finish its stroke.
+fn compass_press(ctx: &egui::Context, response: &egui::Response, view: &View, xf: &ViewXform) -> bool {
+    let id = response.id.with("compass-press");
+    let on_compass = crate::rotate_view::compass_visible(view.rotation)
+        && ctx.input(|i| i.pointer.press_origin()).is_some_and(|p| crate::rotate_view::compass_rect(xf.rect).contains(p));
+    let held = on_compass || ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if on_compass {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    } else if !ctx.input(|i| i.pointer.any_down()) {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+    }
+    held
+}
+
 fn sync_view_to_document(app: &PhotocraftApp, ctx: &egui::Context, view: &mut View, doc: &Document, rect: Rect, ppp: f32) -> f32 {
     let size = [doc.size.width, doc.size.height];
     if view.doc_size != size {
@@ -2599,7 +2622,9 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     // frames after it, until the release clear below the click handling. It gates the Hand and
     // flick pans below too: they read `response.dragged()` directly and never see `buttons`
     // (CodeRabbit, #9841).
-    let menu_dismiss_press = app.ui.canvas_tool_menu_dismissed
+    let compass_press = compass_press(&ctx, &response, &view, &xf);
+    let menu_dismiss_press = compass_press
+        || app.ui.canvas_tool_menu_dismissed
         || crate::canvas_tool_menu::menu_rect_if_open(app, &ctx).is_some_and(|r| ui.input(|i| i.pointer.press_origin()).is_some_and(|p| !r.contains(p)));
     // The Hand pans with a drag of any button, but the selected Hand's right button is its view
     // menu, as in Photoshop: a drag with that button alone is a right-click that moved, which
@@ -2676,6 +2701,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
             ppp,
             under_dialog,
             menu_dismiss_press,
+            compass_press,
             zoom_out: &zoom_out,
             hold_zoom_out: &hold_zoom_out,
             display_zoom: display_view.zoom,

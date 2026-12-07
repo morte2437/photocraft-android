@@ -97,14 +97,15 @@ const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
 /// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
-const VIEW_UNIFORM_SIZE: u64 = 128;
-const VIEW_FLOATS: usize = 32;
+const VIEW_UNIFORM_SIZE: u64 = 144;
+const VIEW_FLOATS: usize = 36;
 const TILE_UNIFORM_SIZE: u64 = 32;
 
-/// Whether this view can use the GPU canvas. Flip and non-square pixel aspect correction are
-/// still CPU blits (the shader's filtering assumes square pixels); rotation is a shader uniform.
-pub fn gpu_view_ok(flip: bool, _rotation: f32, aspect: f32) -> bool {
-    !flip && (aspect - 1.0).abs() < 1e-6
+/// Whether this view can use the GPU canvas. Non-square pixel aspect correction is still a CPU
+/// blit (the shader's filtering assumes square pixels); rotation and View › Flip Horizontal are
+/// shader uniforms (a flipped view used to fall back to the CPU canvas and lag, #45).
+pub fn gpu_view_ok(_flip: bool, _rotation: f32, aspect: f32) -> bool {
+    (aspect - 1.0).abs() < 1e-6
 }
 
 /// Parameters for drawing one document view. Positions are in egui points.
@@ -119,8 +120,11 @@ pub struct ViewParams {
     /// Document point shown at the centre of the canvas rect.
     pub center: [f32; 2],
     /// Camera rotation in radians, clockwise in Y-down screen space. Rotate around [`Self::center`]
-    /// before sampling. Flip stays on the CPU path.
+    /// before sampling.
     pub rotation: f32,
+    /// View › Flip Horizontal: the rotated view mirrored left to right about the canvas centre,
+    /// as `ViewXform::to_screen` does.
+    pub flip: bool,
     /// Draw the drop shadow on the pasteboard.
     pub shadow: bool,
     /// Draw the pixel grid at high zoom.

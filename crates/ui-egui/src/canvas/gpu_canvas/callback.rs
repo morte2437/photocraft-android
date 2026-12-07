@@ -119,6 +119,10 @@ impl CanvasCallback {
             },
             p.center[0],
             p.center[1],
+            if p.flip { -1.0 } else { 1.0 },
+            0.0,
+            0.0,
+            0.0,
         ]
     }
 }
@@ -197,7 +201,12 @@ impl CallbackTrait for CanvasCallback {
         pass.set_bind_group(2, res.luts.get(&(self.params.doc, self.params.output)).unwrap_or(&res.identity_lut), &[]);
         for t in &doc.tiles {
             let [tx, ty, tw, th] = t.rect.map(|v| v as f32);
-            let (x0, y0, x1, y1) = tile_screen_aabb(origin, scale, cen, cos, sin, [tx + ox, ty + oy, tw, th]);
+            let (mut x0, y0, mut x1, y1) = tile_screen_aabb(origin, scale, cen, cos, sin, [tx + ox, ty + oy, tw, th]);
+            if self.params.flip {
+                // Mirrored about the view centre, as the shader's doc_to_px.
+                let mid = origin[0] + cen[0] * scale;
+                (x0, x1) = (2.0 * mid - x1, 2.0 * mid - x0);
+            }
             if x1 < cx0 || y1 < cy0 || x0 > cx1 || y0 > cy1 {
                 continue;
             }

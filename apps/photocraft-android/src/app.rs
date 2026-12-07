@@ -600,7 +600,12 @@ impl eframe::App for Shell {
             }
         });
         let drawn = &self.drawn;
-        self.pad.input(ctx, raw_input, &env, |p| !liquify.is_some_and(|r| r.contains(p)) && drawn.covered(p));
+        // The rotation compass is painted on the canvas, not a widget: a finger on it taps it in
+        // every touch mode instead of drawing or moving the canvas (#46).
+        let compass = photocraft_ui_egui::rotate_view::shown_compass(ctx);
+        self.pad.input(ctx, raw_input, &env, |p| {
+            compass.is_some_and(|r| r.contains(p)) || (!liquify.is_some_and(|r| r.contains(p)) && drawn.covered(p))
+        });
         // The pen hovering: the pointer follows it, so the brush cursor shows where it would
         // paint (winit doesn't pass hover moves on). After the router, which replaces pointer
         // events with its own.

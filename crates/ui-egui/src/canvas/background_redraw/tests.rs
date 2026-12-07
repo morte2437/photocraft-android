@@ -800,16 +800,22 @@ fn open_documents_share_one_texture_budget_with_the_shown_ones_first() {
 }
 
 #[test]
-fn a_flipped_view_records_why_it_draws_on_the_cpu() {
+fn a_flipped_view_stays_on_the_gpu_and_pixel_aspect_records_why_it_draws_on_the_cpu() {
     let _gpu = photocraft_testkit::gpu_lock();
     let Some(mut g) = gpu_app() else { return };
     g.harness.state_mut().run("file.new", json!({"width": 400, "height": 300, "background": "#336699"})).expect("new");
     g.harness.run_steps(3);
     assert!(on_gpu_canvas(&g));
+    // View › Flip Horizontal is a shader uniform: no CPU fallback, no lag (#45).
     g.harness.state_mut().ui.view.flip_horizontal = true;
     g.harness.run_steps(3);
-    assert_eq!(render_path_of(&g), (Some("viewTransform"), Some("CPU Rendering")));
+    assert!(on_gpu_canvas(&g), "a flipped view stays on the GPU");
     g.harness.state_mut().ui.view.flip_horizontal = false;
+    g.harness.state_mut().ui.view.pixel_aspect = "hdv1080".into();
+    g.harness.state_mut().ui.view.pixel_aspect_correction = true;
+    g.harness.run_steps(3);
+    assert_eq!(render_path_of(&g), (Some("viewTransform"), Some("CPU Rendering")));
+    g.harness.state_mut().ui.view.pixel_aspect_correction = false;
     g.harness.run_steps(3);
     assert!(on_gpu_canvas(&g), "back on the GPU");
 }

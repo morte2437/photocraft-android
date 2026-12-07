@@ -86,10 +86,17 @@ fn navigator_draws_the_gpu_canvas_texture_and_follows_edits() {
     h.state_mut().run("select.deselect", json!({})).unwrap();
     h.run_steps(4);
 
-    // A flipped view draws on the CPU: the Navigator goes back to its CPU thumbnail.
+    // A flipped view stays on the GPU (#45), and the Navigator still shows the image unflipped.
     h.state_mut().ui.view.flip_horizontal = true;
+    h.run_steps(6);
+    assert!(h.state().navigator_gpu.contains_key(&id), "the Navigator stays on the GPU texture");
+    assert!(near(preview_px(&mut h, 0.25, 0.5), [255, 0, 0]) && near(preview_px(&mut h, 0.75, 0.5), [0, 0, 255]), "the Navigator isn't flipped");
+    h.state_mut().ui.view.flip_horizontal = false;
+    // Pixel aspect correction draws on the CPU: the Navigator goes back to its CPU thumbnail.
+    h.state_mut().ui.view.pixel_aspect = "hdv1080".into();
+    h.state_mut().ui.view.pixel_aspect_correction = true;
     h.run_steps(6);
     assert!(!h.state().navigator_gpu.contains_key(&id), "no GPU view while the canvas draws on the CPU");
     assert!(h.state().navigator_textures.contains_key(&id), "the CPU thumbnail again");
-    assert!(near(preview_px(&mut h, 0.25, 0.5), [255, 0, 0]) && near(preview_px(&mut h, 0.75, 0.5), [0, 0, 255]), "same picture, unflipped");
+    assert!(near(preview_px(&mut h, 0.25, 0.5), [255, 0, 0]) && near(preview_px(&mut h, 0.75, 0.5), [0, 0, 255]), "same picture");
 }
